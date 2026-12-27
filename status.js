@@ -29,7 +29,7 @@
   function ck(n){ try { var m = document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]*)')); return m ? decodeURIComponent(m[1]) : null; } catch(e){ return null; } }
   function setCk(n, v){ try { document.cookie = n + '=' + encodeURIComponent(v) + '; max-age=315360000; path=/; SameSite=Lax'; } catch(e){} }
   var id = get('utz_st_id') || ck('utz_st_id');
-  if (!id) id = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  if (!id) id = 'utz_u' + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
   set('utz_st_id', id); setCk('utz_st_id', id);
   var halted = false;   // true cât timp dispozitivul e blocat / își reintroduce numele
   var PAGE = location.pathname.split('/').pop().replace(/\.html$/,'') || 'index';
@@ -44,7 +44,7 @@
   // cheia unui membru = numele normalizat: același nume pe mai multe dispozitive = aceeași persoană
   function nameKey(n){
     var t = String(n||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean).sort();
-    return 'n_' + t.join('_');
+    return 'utz_n_' + t.join('_');
   }
   function myKey(){ return nameKey(member && member.n); }
 
@@ -125,7 +125,7 @@
       if (letters(a) < 2 || letters(b) < 2) { err.textContent = 'Completează numele și prenumele .'; return; }
       var n = tcase(a) + ' ' + tcase(b), sn = tcase(a), pn = tcase(b);
       btn.disabled = true;
-      var rsP = CONFIGURED ? api('/utz/reset/' + nameKey(n)).catch(function(){ return undefined; }) : Promise.resolve(undefined);
+      var rsP = CONFIGURED ? api('/reset/' + nameKey(n)).catch(function(){ return undefined; }) : Promise.resolve(undefined);
       rsP.then(function(rs){
         var m = { n:n, sn:sn, pn:pn, t:Date.now() }; if (rs !== undefined) m.rs = rs;
         set('utz_member', JSON.stringify(m));
@@ -162,10 +162,10 @@
     halted = true;
     if (CONFIGURED) {
       // scot acest dispozitiv din membrul vechi; dacă nu mai are alt dispozitiv, dispare din listă (și din „nume recomandate”)
-      api('/utz/members/' + key + '/d').then(function(d){
+      api('/members/' + key + '/d').then(function(d){
         if (!d || !d[id]) return;
-        if (Object.keys(d).length <= 1) return Promise.all([ api('/utz/members/' + key, { method:'DELETE' }), api('/utz/presence/' + key, { method:'DELETE' }) ]);
-        return api('/utz/members/' + key + '/d/' + id, { method:'DELETE' });
+        if (Object.keys(d).length <= 1) return Promise.all([ api('/members/' + key, { method:'DELETE' }), api('/presence/' + key, { method:'DELETE' }) ]);
+        return api('/members/' + key + '/d/' + id, { method:'DELETE' });
       }).catch(function(){});
     }
     try { ['utz_member','utz_st_reg'].forEach(function(k){ if (LS) LS.removeItem(k); if (SS) SS.removeItem(k); delete mem[k]; }); } catch(e){}
@@ -328,54 +328,54 @@
   function jput(path, body, method){ return api(path, { method:method || 'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), keepalive:true }); }
   function fbOnlineList(){
     var now = Date.now();
-    return api('/utz/presence?orderBy=%22t%22&startAt=' + (now - STALE_MS)).then(function(list){
+    return api('/presence?orderBy=%22t%22&startAt=' + (now - STALE_MS)).then(function(list){
       list = list || []; var out = [];
-      Object.keys(list).forEach(function(k){ var v = list[k]; if (v && typeof v.t === 'number' && now - v.t <= ONLINE_MS) out.push({ id:k, n:v.n, p:v.p, t:v.t }); });
+      Object.keys(list).forEach(function(k){ if (k.indexOf('utz_') !== 0) return; var v = list[k]; if (v && typeof v.t === 'number' && now - v.t <= ONLINE_MS) out.push({ id:k, n:v.n, p:v.p, t:v.t }); });
       return out;
     });
   }
   var firebase = {
-    beat: function(){ if (halted || !member) return Promise.resolve(); return jput('/utz/presence/' + myKey(), { t:Date.now(), p:PAGE, n:member.n }).catch(function(e){ showErr(explain(e)); }); },
+    beat: function(){ if (halted || !member) return Promise.resolve(); return jput('/presence/' + myKey(), { t:Date.now(), p:PAGE, n:member.n }).catch(function(e){ showErr(explain(e)); }); },
     register: function(){
       var key = myKey(), known = get('utz_st_reg') === key, sv = { '.sv':'timestamp' };
       var dev = 'd/' + id;
       // prima dată pe acest dispozitiv: dacă numele există deja (înregistrat de alt dispozitiv), doar actualizez „ultima intrare”
-      var p = known ? (function(){ var b = { l:sv }; b[dev] = sv; return jput('/utz/members/' + key, b, 'PATCH'); })()
-                    : api('/utz/members/' + key + '/f').then(function(f){
+      var p = known ? (function(){ var b = { l:sv }; b[dev] = sv; return jput('/members/' + key, b, 'PATCH'); })()
+                    : api('/members/' + key + '/f').then(function(f){
                         var body = { l:sv }; body[dev] = sv; if (f == null) { body.n = member.n; body.f = sv; if (member.sn) { body.sn = member.sn; body.pn = member.pn || ''; } }
-                        return jput('/utz/members/' + key, body, 'PATCH');
+                        return jput('/members/' + key, body, 'PATCH');
                       });
       return p.then(function(){ set('utz_st_reg', key); }).catch(function(e){ showErr(explain(e)); });
     },
     online: fbOnlineList,
-    members: function(){ return api('/utz/members').then(function(o){ o = o || {}; return Object.keys(o).map(function(k){ var v = o[k] || {}; return { id:k, n:v.n, f:v.f, l:v.l, d:v.d }; }); }); },
-    blocked: function(){ return api('/utz/blocked?shallow=true').then(function(o){ return o || {}; }); },
+    members: function(){ return api('/members').then(function(o){ o = o || {}; return Object.keys(o).filter(function(k){ return k.indexOf('utz_') === 0; }).map(function(k){ var v = o[k] || {}; return { id:k, n:v.n, f:v.f, l:v.l, d:v.d }; }); }); },
+    blocked: function(){ return api('/blocked?shallow=true').then(function(o){ return o || {}; }); },
     /* Blochează: numele (orice dispozitiv cu acest nume) + fiecare dispozitiv cunoscut al membrului */
     block: function(m){
       var sv = { '.sv':'timestamp' }, patch = {};
       patch[m.id] = { n:m.n || '', t:sv };
       Object.keys(m.d || {}).forEach(function(dk){ patch[dk] = { n:m.n || '', t:sv, d:1 }; });
-      return jput('/utz/blocked', patch, 'PATCH');
+      return jput('/blocked', patch, 'PATCH');
     },
     unblock: function(m){
       var patch = {}; patch[m.id] = null;
       Object.keys(m.d || {}).forEach(function(dk){ patch[dk] = null; });
-      return jput('/utz/blocked', patch, 'PATCH');
+      return jput('/blocked', patch, 'PATCH');
     },
     /* Șterge: dispare din listă; dispozitivele lui vor cere din nou numele și prenumele */
     remove: function(m){
       return Promise.all([
-        api('/utz/members/' + m.id, { method:'DELETE' }),
-        api('/utz/presence/' + m.id, { method:'DELETE' }),
-        jput('/utz/reset/' + m.id, { '.sv':'timestamp' })
+        api('/members/' + m.id, { method:'DELETE' }),
+        api('/presence/' + m.id, { method:'DELETE' }),
+        jput('/reset/' + m.id, { '.sv':'timestamp' })
       ]);
     },
-    total: function(){ return api('/utz/members?shallow=true').then(function(o){ return o ? Object.keys(o).length : 0; }); },
+    total: function(){ return api('/members?shallow=true').then(function(o){ return o ? Object.keys(o).filter(function(k){ return k.indexOf('utz_') === 0; }).length : 0; }); },
     cleanup: function(){
       if (Math.random() > 0.15) return;
-      api('/utz/presence?orderBy=%22t%22&endAt=' + (Date.now() - STALE_MS)).then(function(old){
-        if (!old) return; var patch = {}; Object.keys(old).slice(0,50).forEach(function(k){ patch[k] = null; });
-        return jput('/utz/presence', patch, 'PATCH');
+      api('/presence?orderBy=%22t%22&endAt=' + (Date.now() - STALE_MS)).then(function(old){
+        if (!old) return; var patch = {}; Object.keys(old).filter(function(k){ return k.indexOf('utz_') === 0; }).slice(0,50).forEach(function(k){ patch[k] = null; });
+        return jput('/presence', patch, 'PATCH');
       }).catch(function(){});
     }
   };
@@ -437,7 +437,7 @@
     function check(){
       if (isAdmin()) return Promise.resolve({});
       var k = myKey();
-      return Promise.all([ api('/utz/blocked?shallow=true'), api('/utz/reset/' + k) ]).then(function(r){
+      return Promise.all([ api('/blocked?shallow=true'), api('/reset/' + k) ]).then(function(r){
         var bl = r[0] || {}, rs = r[1];
         if (bl[id] || bl[k]) return { blocked:true, bl:bl };
         if (rs != null && member.rs !== rs) return { reset:true };
@@ -446,7 +446,7 @@
     }
     function doReset(){
       halted = true;
-      api('/utz/presence/' + myKey(), { method:'DELETE', keepalive:true }).catch(function(){});
+      api('/presence/' + myKey(), { method:'DELETE', keepalive:true }).catch(function(){});
       try { ['utz_member','utz_st_reg'].forEach(function(k){ if (LS) LS.removeItem(k); if (SS) SS.removeItem(k); delete mem[k]; }); } catch(e){}
       member = null;
       pill.classList.remove('on');
@@ -461,8 +461,8 @@
           // notez dispozitivul ca blocat, ca blocarea să țină și dacă își schimbă numele
           var sv = { '.sv':'timestamp' }, k = myKey();
           if (!c.bl[id]) {
-            jput('/utz/blocked/' + id, { n:member.n, t:sv, d:1 }).catch(function(){});
-            var pd = {}; pd['d/' + id] = sv; jput('/utz/members/' + k, pd, 'PATCH').catch(function(){});
+            jput('/blocked/' + id, { n:member.n, t:sv, d:1 }).catch(function(){});
+            var pd = {}; pd['d/' + id] = sv; jput('/members/' + k, pd, 'PATCH').catch(function(){});
           }
           return false;
         }
@@ -502,11 +502,11 @@
   function boot(){ if (CONFIGURED) startFirebase(); else startPublic(); }
   /* dispozitiv blocat: ecranul apare imediat (din memorie), apoi se verifică în baza de date */
   function preCheck(){
-    api('/utz/blocked?shallow=true').then(function(bl){
+    api('/blocked?shallow=true').then(function(bl){
       if (bl && bl[id]) {
         set('utz_st_blk', '1'); showBlocked();
         var t = setInterval(function(){
-          api('/utz/blocked?shallow=true').then(function(b){ if (!b || !b[id]) { clearInterval(t); set('utz_st_blk', '0'); location.reload(); } }).catch(function(){});
+          api('/blocked?shallow=true').then(function(b){ if (!b || !b[id]) { clearInterval(t); set('utz_st_blk', '0'); location.reload(); } }).catch(function(){});
         }, 20000);
       } else { set('utz_st_blk', '0'); hideBlocked(); showGate(boot); }
     }).catch(function(){ showGate(boot); });
